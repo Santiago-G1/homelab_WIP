@@ -263,6 +263,10 @@ stacks:
       # A card that does not initialise is not an error anywhere else: the
       # panel compares this with what nvidia-smi answers.
       GPU_EXPECTED: "{{ llm_gpu_count }}"
+      # The panel is published on this CT's address, not only through Caddy, so
+      # a direct client could write its own X-Forwarded-For and dodge the login
+      # limit. Only the proxy is believed.
+      TRUSTED_PROXIES: "{{ hostvars['caddy'].ansible_host }}"
 
 health_checks:
   - { name: bifrost,   url: "http://127.0.0.1:{{ service_ports.bifrost }}/health" }
