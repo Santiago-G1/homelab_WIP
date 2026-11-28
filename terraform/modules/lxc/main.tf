@@ -10,8 +10,10 @@ terraform {
 # Keys seeded at creation from the machine running Terraform: no key material
 # in the repository.
 locals {
+  # `fileexists()` errors, it does not answer false, when a parent directory is
+  # not readable (a plan as a normal user, or a key under another home).
   admin_public_keys = (
-    var.admin_public_key_path != "" && fileexists(var.admin_public_key_path)
+    var.admin_public_key_path != "" && try(fileexists(var.admin_public_key_path), false)
     ? [trimspace(file(var.admin_public_key_path))]
     : []
   )
@@ -98,5 +100,12 @@ resource "proxmox_virtual_environment_container" "multiple_mountpoints" {
   # Change the keys of a running container with Ansible (roles/common).
   lifecycle {
     ignore_changes = [initialization[0].user_account[0].keys]
+
+    # A container with no key is one Ansible can never reach: fail at plan time
+    # instead of leaving it running and unreachable.
+    precondition {
+      condition     = var.ssh_public_keys != null || length(local.admin_public_keys) > 0 || var.admin_public_key_path == ""
+      error_message = "No SSH key to seed: set ssh_public_keys, or point admin_public_key_path at a readable key (or set it to \"\" on purpose)."
+    }
   }
 }
