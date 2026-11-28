@@ -4,7 +4,7 @@
     src: cpu-governor.service.j2
     dest: /etc/systemd/system/cpu-governor.service
     mode: "0644"
-  notify: Reload systemd
+  notify: Restart the tuning units
 
 - name: Apply the governor at boot and now
   ansible.builtin.systemd:
@@ -95,7 +95,7 @@
     src: nvidia-p100-tune.service.j2
     dest: /etc/systemd/system/nvidia-p100-tune.service
     mode: "0644"
-  notify: Reload systemd
+  notify: Restart the tuning units
 
 - name: Apply the caps at boot
   ansible.builtin.systemd:
@@ -110,7 +110,7 @@
     src: thp-always.service.j2
     dest: /etc/systemd/system/thp-always.service
     mode: "0644"
-  notify: Reload systemd
+  notify: Restart the tuning units
 
 - name: Enable THP always + defer
   ansible.builtin.systemd:
@@ -170,6 +170,7 @@
     src: homelab-sampler.py
     dest: /usr/local/sbin/homelab-sampler
     mode: "0755"
+  notify: Restart the sampler
   tags: [sampler]
 
 - name: Install the sampler unit
@@ -177,7 +178,7 @@
     src: homelab-sampler.service.j2
     dest: /etc/systemd/system/homelab-sampler.service
     mode: "0644"
-  notify: Reload systemd
+  notify: Restart the sampler
   tags: [sampler]
 
 - name: Run the sampler

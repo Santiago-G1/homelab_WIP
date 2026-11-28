@@ -14,3 +14,22 @@
     udevadm control --reload-rules
     udevadm trigger --subsystem-match=block --action=change
   changed_when: true
+
+# A oneshot that is already active does not re-run on `state: started`; a
+# changed ExecStart needs a restart, and the daemon has to re-read the unit
+# before it can.
+- name: Restart the tuning units
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    state: restarted
+    daemon_reload: true
+  loop:
+    - cpu-governor.service
+    - nvidia-p100-tune.service
+    - thp-always.service
+
+- name: Restart the sampler
+  ansible.builtin.systemd:
+    name: homelab-sampler.service
+    state: restarted
+    daemon_reload: true
