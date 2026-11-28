@@ -419,6 +419,13 @@
   when: llamacpp_kmic_bin.stat.exists
   notify: restart llama-server
 
+- name: Drop the Kmic P100 drop-in when the fork is not installed
+  ansible.builtin.file:
+    path: /etc/systemd/system/{{ llamacpp_service }}.service.d/10-kmic-p100.conf
+    state: absent
+  when: not llamacpp_kmic_bin.stat.exists
+  notify: restart llama-server
+
 - name: Enable and start llama-server
   ansible.builtin.systemd:
     name: "{{ llamacpp_service }}"
