@@ -132,8 +132,10 @@ def rotate(log, max_bytes):
     try:
         if os.path.getsize(log) > max_bytes:
             shutil.move(log, log + ".1")
+            return True
     except OSError:
         pass
+    return False
 
 
 def main():
@@ -147,12 +149,17 @@ def main():
     started = time.monotonic()
     prev_total, prev_idle, prev_iowait = cpu_times()
 
-    with open(log, "a", buffering=1) as out:
+    out = open(log, "a", buffering=1)
+    try:
         if out.tell() == 0:
             out.write(",".join(FIELDS) + "\n")
         while True:
             time.sleep(interval)
-            rotate(log, max_bytes)
+            if rotate(log, max_bytes):
+                # The move took the inode the fd points at: reopen the path.
+                out.close()
+                out = open(log, "a", buffering=1)
+                out.write(",".join(FIELDS) + "\n")
 
             total, idle, iowait = cpu_times()
             d_total = max(total - prev_total, 1)
@@ -188,6 +195,8 @@ def main():
             out.write(",".join(str(v) for v in row) + "\n")
             out.flush()
             os.fsync(out.fileno())
+    finally:
+        out.close()
 
 
 if __name__ == "__main__":

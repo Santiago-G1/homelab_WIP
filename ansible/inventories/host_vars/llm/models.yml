@@ -219,4 +219,3 @@ agent_model: "{{ (llm_models | selectattr('agent', 'defined') | first).name }}"
 profile_models: >-
   {{ llm_models | selectattr('profile', 'defined')
      | items2dict(key_name='profile', value_name='name') }}
-      slot-save-path: /mnt/data/kv/uncensored
