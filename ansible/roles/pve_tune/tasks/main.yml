@@ -80,12 +80,15 @@
     dest: /usr/local/sbin/nvidia-power-cap.sh
     mode: "0755"
 
-- name: Install the GPU power cap unit
-  ansible.builtin.template:
-    src: nvidia-power-cap.service.j2
-    dest: /etc/systemd/system/nvidia-power-cap.service
-    mode: "0644"
-  notify: Reload systemd
+# The power limit is owned by gpu-panel (per-GPU uuid, restored when it starts).
+# The old oneshot that capped it at boot is masked so nothing races the panel for it.
+- name: Mask the old GPU power cap unit
+  ansible.builtin.systemd:
+    name: nvidia-power-cap.service
+    enabled: false
+    masked: true
+    state: stopped
+  failed_when: false
 
 - name: Install the GPU clock unit
   ansible.builtin.template:
@@ -101,8 +104,21 @@
     state: started
     daemon_reload: true
   loop:
-    - nvidia-power-cap.service
     - nvidia-p100-tune.service
+- name: Install the THP unit (LLM prompt cache)
+  ansible.builtin.template:
+    src: thp-always.service.j2
+    dest: /etc/systemd/system/thp-always.service
+    mode: "0644"
+  notify: Reload systemd
+
+- name: Enable THP always + defer
+  ansible.builtin.systemd:
+    name: thp-always.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
 - name: Install the container TRIM script
   ansible.builtin.template:
     src: pct-fstrim.sh.j2

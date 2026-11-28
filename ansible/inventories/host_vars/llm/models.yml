@@ -18,11 +18,14 @@ llm_models_catalogue:
       cache-type-v: q8_0
       flash-attn: "on"
       split-mode: tensor
-      tensor-split: "1,0.95"
+      tensor-split: 1,1
       fit: "off"
       # One slot: a dense model splits one pass across slots, and one model is
       # resident anyway.
       parallel: 1
+      # Mid-prompt checkpoints: 16 covers 131k at the default 8192 step,
+      # which is what makes LLAMA_CKPT_MID pay (-29 % wall on edits).
+      ctx-checkpoints: 16
       batch-size: 2048
       ubatch-size: 1024   # 2048 is +6.3 % prefill but OOMs with a vision
       # request at 262k in production (22-nov): keep 1024.
@@ -44,7 +47,7 @@ llm_models_catalogue:
       # The projector for both presets, requantised to f16: the P100 has no native
       # bf16, and the 256 floor stops padding a 512 px image to 1083 tokens.
       mmproj: "{{ llamacpp_models_dir }}/mmproj-Q8_0-ajgazin.gguf"
-      mmproj-device: CUDA1
+      mmproj-device: CUDA0
       image-min-tokens: 256
       # Caps vision tokens per image: without it a large image needs a 472 MiB graph
       # (OOM).
@@ -64,9 +67,12 @@ llm_models_catalogue:
       cache-type-v: q8_0
       flash-attn: "on"
       split-mode: tensor
-      tensor-split: 1,0.95
+      tensor-split: 1,1
       fit: "off"
       parallel: 1
+      # Mid-prompt checkpoints: 16 covers 131k at the default 8192 step,
+      # which is what makes LLAMA_CKPT_MID pay (-29 % wall on edits).
+      ctx-checkpoints: 16
       batch-size: 2048
       ubatch-size: 1024   # 2048 is +6.3 % prefill but OOMs with a vision
       # request at 262k in production (22-nov): keep 1024.
@@ -88,7 +94,7 @@ llm_models_catalogue:
       # The projector for both presets, requantised to f16: the P100 has no native
       # bf16, and the 256 floor stops padding a 512 px image to 1083 tokens.
       mmproj: /mnt/data/models/mmproj-Q8_0-ajgazin.gguf
-      mmproj-device: CUDA1
+      mmproj-device: CUDA0
       image-min-tokens: 256
       # Caps vision tokens per image: without it a large image needs a 472 MiB graph
       # (OOM).
@@ -107,9 +113,12 @@ llm_models_catalogue:
       cache-type-v: q8_0
       flash-attn: "on"
       split-mode: tensor
-      tensor-split: "1,0.95"
+      tensor-split: 1,1
       fit: "off"
       parallel: 1          # dense: see Swift above
+      # Mid-prompt checkpoints: 16 covers 131k at the default 8192 step,
+      # which is what makes LLAMA_CKPT_MID pay (-29 % wall on edits).
+      ctx-checkpoints: 16
       batch-size: 2048
       ubatch-size: 1024   # 2048 is +6.3 % prefill but OOMs with a vision
       # request at 262k in production (22-nov): keep 1024.
@@ -132,7 +141,7 @@ llm_models_catalogue:
       # It is not part of the model file, so a VL quant is blind without it.
       mmproj: "{{ llamacpp_models_dir }}/mmproj-Q8_0-ajgazin.gguf"
       # The 27B fills one card, so the encode graph goes on the card with headroom.
-      mmproj-device: CUDA1
+      mmproj-device: CUDA0
       # The floor only pads small images: 1024 costs ~3.4x the vision tokens of 256.
       image-min-tokens: 256
       # Caps vision tokens per image: without it a large image needs a 472 MiB graph
@@ -150,9 +159,12 @@ llm_models_catalogue:
       cache-type-v: q8_0
       flash-attn: "on"
       split-mode: tensor
-      tensor-split: 1,0.95
+      tensor-split: 1,1
       fit: "off"
       parallel: 1
+      # Mid-prompt checkpoints: 16 covers 131k at the default 8192 step,
+      # which is what makes LLAMA_CKPT_MID pay (-29 % wall on edits).
+      ctx-checkpoints: 16
       batch-size: 2048
       ubatch-size: 1024   # 2048 is +6.3 % prefill but OOMs with a vision
       # request at 262k in production (22-nov): keep 1024.
@@ -172,7 +184,7 @@ llm_models_catalogue:
       # processed again.
       cache-ram: 9216
       mmproj: /mnt/data/models/mmproj-Q8_0-ajgazin.gguf
-      mmproj-device: CUDA1
+      mmproj-device: CUDA0
       image-min-tokens: 256
       # Caps vision tokens per image: without it a large image needs a 472 MiB graph
       # (OOM).

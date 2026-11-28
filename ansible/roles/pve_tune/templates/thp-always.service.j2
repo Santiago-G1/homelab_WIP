@@ -1,0 +1,17 @@
+# Managed by Ansible (roles/pve_tune).
+# Transparent Huge Pages for the LLM prompt cache: the 9 GiB cache and its multi-GiB state
+# copies were living in 4 KiB pages (AnonHugePages was 0.98 % of AnonPages). defrag=defer
+# keeps the kernel from doing synchronous compaction in a page fault.
+[Unit]
+Description=Transparent Huge Pages: always + defer (LLM prompt cache)
+DefaultDependencies=no
+After=sysinit.target
+Before=multi-user.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/bin/sh -c 'echo always > /sys/kernel/mm/transparent_hugepage/enabled; echo defer > /sys/kernel/mm/transparent_hugepage/defrag'
+
+[Install]
+WantedBy=multi-user.target

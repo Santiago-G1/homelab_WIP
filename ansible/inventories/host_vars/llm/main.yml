@@ -202,7 +202,9 @@ stacks:
     # Hermes replaces its config by rename: it has to live on the pool.
     dirs:
       - { path: "{{ hermes_data_root }}/workspace", owner: "{{ hermes_uid }}", group: "{{ hermes_gid }}", mode: "0755" }
-      - { path: "{{ hermes_data_root }}/profiles/uncensored", owner: "{{ hermes_uid }}", group: "{{ hermes_gid }}", mode: "0700" }
+      # 0770, not 0700: chmod rewrites the POSIX ACL mask, and a dead mask
+      # hides this dir from filebrowser (uid 1000 in CT 125) despite the ACL.
+      - { path: "{{ hermes_data_root }}/profiles/uncensored", owner: "{{ hermes_uid }}", group: "{{ hermes_gid }}", mode: "0770" }
       # Cron runs the plugin's gate scripts from here, as the hermes user.
       - { path: "{{ hermes_data_root }}/scripts", owner: "{{ hermes_uid }}", group: "{{ hermes_gid }}", mode: "0755" }
     files:
