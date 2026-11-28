@@ -28,7 +28,6 @@ docker-compose/**/data/
 
 # TERRAFORM
 .terraform/
-.terraform.lock.hcl
 *.tfstate
 *.tfstate.*
 crash.log

@@ -3,6 +3,9 @@
 Configuration management for the LXC containers provisioned by `terraform/`.
 Docker Compose projects from `docker-compose/` are deployed to `/opt/docker/<stack>`.
 
+Requires ansible-core >= 2.19 (`callback_result_format` in `ansible.cfg`) and the
+collections from `requirements.yml`.
+
 ## Layout
 
 | Path | Purpose |

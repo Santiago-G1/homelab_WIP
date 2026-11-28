@@ -60,6 +60,21 @@ The infrastructure is segmented into distinct layers managed via automated pipel
 `ansible/inventories/group_vars/all/services.yml` declares every published web service once (subdomain, host, port, title, icon, dashboard group, availability path, upstream release), and `service_ports` in the same file is the one place the LAN ports live: the host address comes from `hosts.ini`, never from the catalog. Both the Caddy route table and the Glance dashboard are rendered from it, so adding a service is a one-file change.
 
 ### 1. Infrastructure Provisioning (Terraform)
+
+Provisioned from `terraform/proxmox` on the control node:
+
+```sh
+cd terraform/proxmox
+cp terraform.tfvars.example terraform.tfvars   # fill it in; it is gitignored
+terraform init
+terraform plan
+terraform apply
+```
+
+The state file stays next to the configuration and is not committed: keep a
+backup of it, or every `plan` starts from an empty lab. The provider version is
+pinned by `.terraform.lock.hcl`, which is committed.
+
 - **Network Services:** Core DNS, reverse proxies, and networking routing.
 - **Media & Arr Suite:** High-throughput storage connections for automated media management.
 - **Productivity:** Day to Day tools.
@@ -74,16 +89,23 @@ Once the underlying infrastructure is provisioned, Ansible connects to the newly
 
 ### 3. Checking a change before it lands
 
-Every check below runs without touching a host, and CI runs them on every push
-(`.github/workflows/ci.yml`):
+CI runs the hostless checks on every push (`.github/workflows/ci.yml`):
 
 ```sh
 cd ansible
 ansible-lint                          # profile min, from ansible/.ansible-lint
 ansible-playbook --syntax-check playbooks/site.yml
+cd ..
+terraform fmt -check -recursive terraform
+```
+
+The two that talk to the hosts are for the operator: they need the vault
+password (`ansible/.vault_pass`) and SSH reachability.
+
+```sh
+cd ansible
 ansible-playbook playbooks/site.yml --check     # what a real run would change
 ansible-playbook playbooks/verify.yml           # what is actually running now
-terraform fmt -check -recursive terraform
 ```
 
 `--check` answers whether the branch changes anything: `changed=0` everywhere

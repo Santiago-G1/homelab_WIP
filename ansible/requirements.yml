@@ -7,4 +7,4 @@
 collections:
   # synchronize, in roles/stacks.
   - name: ansible.posix
-    version: ">=2.1.0"
+    version: ">=2.1.0,<3.0.0"
