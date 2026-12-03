@@ -84,6 +84,13 @@ llamacpp_env:
   LLAMA_SPEC_DRAFT_TOPK: "20"
   # Checkpoints split at the last user message, not only at the end of the prompt.
   LLAMA_CKPT_USER_SPLIT: "1"
+  # VRAM the pool gives back when it can; kept here so a rebuilt host keeps it.
+  LLAMA_TRIM_VRAM: "1"
+  GGML_CUDA_POOL_TRIM_MIN_MB: "64"
+  # 0 keeps the pre-compiled fold kernels instead of re-generating SASS.
+  GGML_CUDA_GEMM_FOLD_SASS: "0"
+  # Above this depth the draft nucleus stops paying.
+  LLAMA_SPEC_NMAX_DEEP_AT: "200000"
   # 2 skips the fold the f16-KV default takes: faster prefill, decode unchanged.
   GGML_CUDA_FA_FOLD: "2"
   GGML_CUDA_FA_FOLD_SPLIT: "4"

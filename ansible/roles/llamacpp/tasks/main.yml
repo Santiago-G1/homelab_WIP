@@ -137,6 +137,19 @@
         mode: "0644"
       when: llamacpp_rebuild
 
+# llm-models.yml runs with llamacpp_skip_build: say so when nothing has been
+# built here instead of reporting a deploy that changed nothing.
+- name: Check the binary the unit would run
+  ansible.builtin.stat:
+    path: "{{ llamacpp_binary }}"
+  register: llamacpp_served_bin
+
+- name: Fail when there is no binary to serve
+  ansible.builtin.assert:
+    that: llamacpp_served_bin.stat.exists
+    fail_msg: "no {{ llamacpp_binary }}: run site.yml so the role builds it first"
+  when: not ansible_check_mode
+
 # Outside the block: the service runs as this user, and llm-models.yml needs it.
 - name: Service user
   ansible.builtin.user:
@@ -278,13 +291,6 @@
     dest: "{{ llamacpp_preset_file }}"
     mode: "0644"
   notify: restart llama-server
-
-# llm-models.yml runs with llamacpp_skip_build: nothing below may point the
-# service at a path that is not there.
-- name: Check the binary the unit would run
-  ansible.builtin.stat:
-    path: "{{ llamacpp_binary }}"
-  register: llamacpp_served_bin
 
 # Before anything is deleted or restarted: the binary must run and be the build
 # for the pinned commit (a skip-build run is where a stale one survives).
