@@ -1,7 +1,9 @@
 ---
-# llama.cpp ref to build. The P100 patch set is tagged with the same name, so
-# one bump moves both.
-llamacpp_version: v0.7.0
+# Built from our fork (branch `p100`) at a pinned commit: the Pascal kernels are
+# in the tree, so nothing is patched on top. It carries no sm_60 fp16 carve-out,
+# same as the binary this host serves (docs/llamacpp-build.md).
+llamacpp_repo: https://github.com/Santiago-G1/pascalcpp
+llamacpp_version: cec298edc652bd2e11178ed3e47a73fed2388ac4
 llamacpp_port: 8080
 llamacpp_src_dir: /opt/llama.cpp
 llamacpp_models_dir: /mnt/data/models
@@ -27,23 +29,9 @@ cuda_repo_distro: debian12
 llamacpp_cuda_root: /usr/local/cuda-12.8
 llamacpp_cuda_arch: "60-real"          # Tesla P100 = 60
 llamacpp_cuda_force_mmq: "OFF"         # sm_60 has no dp4a
-llamacpp_cpu_flags: "-march=ivybridge -mtune=ivybridge -O3 -fopenmp -pipe -funroll-loops"
-llamacpp_build_jobs: 2                 # LTO is memory-hungry: keep it low
+llamacpp_cpu_flags: "-march=ivybridge -mtune=ivybridge -ffp-contract=off"
+llamacpp_build_jobs: 2                 # nvcc is memory hungry and this host has 4 cores
 llamacpp_build_targets: [llama-server, llama-bench, llama-cli]
-llamacpp_tools_dir: /opt/llama.cpp-tools
-
-# P100 (sm_60) patch set, kept in its own repository. Pin a commit for a
-# reproducible build: upstream re-cuts its tags.
-llamacpp_p100_patches: true
-llamacpp_p100_patches_repo: https://github.com/sbendhiba/llama-cpp-pascal-patches
-llamacpp_p100_patches_version: "{{ llamacpp_version }}"
-llamacpp_p100_patches_dir: /opt/llama.cpp-patches
-# Patches allowed not to apply. Empty: every one is required.
-llamacpp_p100_patches_optional: []
-# Skip what does not apply instead of failing the build.
-llamacpp_p100_patches_ignore_missing: false
-# The sm_60 fp16 carve-out warns instead of failing when upstream moved a gate.
-llamacpp_p100_carveout_strict: false
 
 llamacpp_cmake_args:
   - -DCMAKE_BUILD_TYPE=Release
@@ -54,11 +42,13 @@ llamacpp_cmake_args:
   - -DCMAKE_EXE_LINKER_FLAGS=-fopenmp
   - -DCMAKE_SHARED_LINKER_FLAGS=-fopenmp
   - -DGGML_NATIVE=OFF
-  - -DGGML_LTO=ON
+  # Off, as in the binary we run: LTO only slows the link and grows the CUDA
+  # library, whose address space the 262k context needs.
+  - -DGGML_LTO=OFF
   - -DGGML_AVX=ON
   - -DGGML_AVX2=OFF
   - -DGGML_FMA=OFF
-  - -DGGML_F16C=ON
+  - -DGGML_F16C=OFF
   - -DGGML_BMI2=OFF
   - -DGGML_AVX_VNNI=OFF
   - -DGGML_AVX512=OFF
@@ -70,19 +60,24 @@ llamacpp_cmake_args:
   - "-DCMAKE_CUDA_COMPILER={{ llamacpp_cuda_root }}/bin/nvcc"
   - "-DGGML_CUDA_FORCE_MMQ={{ llamacpp_cuda_force_mmq }}"
   - -DGGML_CUDA_FA=ON
-  - -DGGML_CUDA_FA_ALL_QUANTS=ON
+  # The four pairs the running binary was built with; the tree default adds an
+  # f8_e4m3 pair nothing here uses.
+  - "-DGGML_CUDA_FA_QUANTS=q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16"
   - "-DCMAKE_CUDA_FLAGS=-O3 -Xptxas -O3"
   - -DGGML_CUDA_GRAPHS=ON
+  # NCCL defaults to ON and, when found, forces peer access on a board that has
+  # none.
+  - -DGGML_CUDA_NCCL=OFF
+  - -DLLAMA_BUILD_SERVER=ON
   - -DCMAKE_CUDA_HOST_COMPILER=/usr/bin/g++
   - -DGGML_CCACHE=OFF
 
 llamacpp_binary: "{{ llamacpp_src_dir }}/build/bin/llama-server"
 llamacpp_service: llama-server
 
-# Built by hand (docs/llm-models.md). When the binary exists the drop-in below
-# runs it; otherwise the role's own build is used.
-llamacpp_kmic_binary: /opt/llama.cpp-kmic/build-opt/bin/llama-server
-llamacpp_kmic_env:
+# Read by the sm_60 kernels and the speculative decoder at startup
+# (docs/llm-models.md).
+llamacpp_env:
   # No-op here: cross-device copies already stage through host RAM.
   GGML_CUDA_P2P: "1"
   # CUDA graphs for the single-token MTP draft only (1 = full graphs, OOM); 4
@@ -92,6 +87,9 @@ llamacpp_kmic_env:
   # speculative-sampling rule: same output distribution, more drafts accepted.
   LLAMA_SPEC_SAMPLE_TEMP: "1.0"
   LLAMA_SPEC_DRAFT_TOPK: "20"
+  # Checkpoints split at the last user message, not only at the end of the
+  # prompt. Carried here so the switch does not change checkpoint behaviour.
+  LLAMA_CKPT_USER_SPLIT: "1"
   # 2 skips the fold the f16-KV default takes: faster prefill, decode unchanged.
   GGML_CUDA_FA_FOLD: "2"
   GGML_CUDA_FA_FOLD_SPLIT: "4"

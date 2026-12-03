@@ -107,8 +107,8 @@ preset changed, re-deploys Bifrost and both Hermes stacks, and restarts Hermes
 only when the window map changed.
 
 A full `site.yml --limit llm` is only for a new llama.cpp/CUDA version or
-changed build flags — it re-checks `llamacpp_version` (and the patch-set tag
-that follows it) and can trigger a long compile. See `llamacpp-build.md`.
+changed build flags — it re-checks `llamacpp_version` (the pinned commit of the
+fork) and can trigger a long compile. See `llamacpp-build.md`.
 
 ## Where the file lives
 

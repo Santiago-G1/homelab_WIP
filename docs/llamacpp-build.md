@@ -6,103 +6,64 @@ here.
 
 ## Version
 
-`llamacpp_version` in `roles/llamacpp/defaults/main.yml` is the only version
-knob. It takes any llama.cpp tag, branch or commit and defaults to `v0.7.0`.
-
-The P100 patch set is **not vendored in this repo**. It is maintained upstream,
-rebased for each llama.cpp ref and **tagged with that ref's name**, and
-`llamacpp_p100_patches_version` defaults to `{{ llamacpp_version }}`. So the
-upgrade path is a single line here rather than a hand rebase of 19 patch files:
+`llamacpp_repo` and `llamacpp_version` in `roles/llamacpp/defaults/main.yml`
+are the only version knobs, and they point at our fork:
 
 ```yaml
-llamacpp_version: v0.7.0     # -> the patch set's v0.7.0 tag is fetched too
+llamacpp_repo: https://github.com/Santiago-G1/pascalcpp
+llamacpp_version: d306b04d98a34063d520bbc1093c62983187af06   # branch p100
 ```
 
-The role records the resolved patch-set commit in
-`/opt/llama.cpp/.ansible-build-flags`, so moving a tag upstream is visible and
-triggers a rebuild instead of silently changing the tree.
+The fork carries the sm_60 kernels, the fp16 carve-out and the tunables, so
+there is **nothing to patch and nothing to rebase**: a bump is that one line.
+The role records the resolved commit in `/opt/llama.cpp/.ansible-build-flags`,
+so a build is reproducible and a moved commit triggers a rebuild instead of
+silently changing the tree.
 
-## The Kmic P100 fork (the binary this homelab actually serves)
+## What the service runs
 
-The Pascal kernel work we run does **not** come from the patch set above: it
-comes from the P100 fork `https://github.com/Kmic-68/llama.cpp`, built by hand in
-the AI container:
+`llama-server` runs the role's own build,
+`/opt/llama.cpp/build/bin/llama-server`, with the kernel tunables in
+`llamacpp_env` exported by the unit. There is no second binary: the two drop-ins
+that pointed at the hand-built `/opt/llama.cpp-kmic` tree (one overrode
+ExecStart, the other pinned `LD_LIBRARY_PATH` to that build directory) are
+deleted on any run where the new binary is there, so a stale copy on a host
+cannot shadow what Ansible builds (and a skip-build run leaves them alone).
+Before deleting anything the role runs the new binary with `--version`: if it
+cannot start, the run stops with the old service still up. The hand-made tuning drop-ins that are not about that tree (`40-trim`,
+`45-gemm-fold-sass`, `20-spec-sampler`, `99-nmax-acceptance`) are left alone:
+they set variables this code reads.
 
-```
-/opt/llama.cpp-kmic            # checkout
-/opt/llama.cpp-kmic/build-opt  # the tree the drop-in runs (llamacpp_kmic_binary)
-```
+Before this, the served binary was a Kmic-68 fork compiled by hand and the role
+only pointed at it. That lineage's A/B figures (35B prefill 269 -> 406 t/s, and
+the merge they came from) are in the commit that retired it.
 
-The role only *points* at the prebuilt binary (`llamacpp_kmic_binary`); it never
-clones or rebuilds the fork. A rebuild is therefore a manual step, and this is
-the revision this homelab was last built and verified against:
+## Bumping the fork
 
-| what | value |
-|---|---|
-| tree revision | `354256b8d` (merge of upstream `a956a852c`, 2026-11-14, into the fork) |
-| binary the drop-in runs | `build-opt/bin/llama-server` — `1.0.0-dev` build 12480 |
-| previous binary kept for rollback | `build-opt.prev-12281` (0.9.0-dev, build 12281, upstream `b5cb8f6f4`) |
+1. Pick the commit: `git ls-remote https://github.com/Santiago-G1/pascalcpp
+   refs/heads/p100`, or reuse the SHA of a build that was verified.
+2. Set `llamacpp_version` to it. Nothing else: there is no patch tag to move.
+3. Run `site.yml`. The build signature changes, the tree is reset to the new
+   commit and the CUDA tree is rebuilt (25-40 minutes on this host).
+4. If it does not build, that commit is not one the fork tested: go back to the
+   previous SHA. A failed build writes no signature, so the next run retries
+   instead of assuming success.
 
-The 11-14 merge (106 upstream commits) keeps the fork's CUDA dispatch untouched;
-it drops upstream's typed-norm refactor, so bf16 RMS-norm outputs stay on the CPU
-fallback, and it disables the two speculative types it does not implement
-(`DFLASH2`, `LILICORR`). A/B against 12281 on the served models: prefill and
-decode within +-0.7 % at 2k and 16k, MTP acceptance unchanged, perplexity
-identical (5.3693), vision and tool calls unchanged.
+A branch name also works as `llamacpp_version`, but then only the recorded
+commit in `.ansible-build-flags` tells you what was built; pin the SHA for
+anything you want to reproduce.
 
-Measured moving from the previous revision to this one (A/B in the same session,
-35B, production preset): short-prompt prefill 269 -> 406 t/s (+50.8 %), decode
-+1.8 %, perplexity bit-identical (`5.4029` with `-ub 1`, `5.3998` with `-ub 5`),
-no regression on Swift 27B / 9B / Spark 4B (+-0.3 %). The revision also fixes an
-out-of-bounds read in the GDN state gather that hit the hybrid recurrent models
-from depth 1024.
-
-Caveat: the live `/etc/llama/models.ini` in the AI container has drifted ahead
-of `inventories/host_vars/llm/models.yml` (the Swift runs ctx 262144 with a q8_0
-KV cache and ub 512 there, while the inventory still says 155648 / f16 / 1024).
-A playbook run reverts that tuning, so reconcile the two before the next deploy.
-
-## Bumping llama.cpp
-
-1. Look at the tags the patch set publishes:
-   `git ls-remote --tags https://github.com/sbendhiba/llama-cpp-pascal-patches`
-   (`git tag -l` in a clone gives the same list, and `main` is always the newest).
-2. Set `llamacpp_version` to the ref you want. Nothing else.
-3. Run `site.yml`. Before cloning anything the role checks that the patch set has
-   a tag or branch with that exact name, and fails with a message naming the
-   patch repo if it does not — instead of a half-patched tree and a build error
-   twenty minutes later.
-4. If a patch does not apply, the run stops on it. The set is generated at exact
-   context; a patch that "applies" with fuzz is the dangerous case, so there is
-   none. Your options, in order:
-   - the ref has no tag yet: build the newest ref that does, or
-     `llamacpp_p100_patches: false` for stock;
-   - the patch repo's `docs/patches.md` documents which patches it **deleted**
-     because upstream absorbed them on each rebase — never carry one forward
-     after reading that, since it can apply at zero fuzz and still be dead code;
-   - you can live without one patch:
-     `llamacpp_p100_patches_optional: [12-mmvq-f16-sm60.patch]`. Dependencies
-     matter — several patches touch the same lines and later ones build on
-     earlier ones — and the patch repo's `RELEASING.md` explains how to find the
-     real dependency set instead of guessing;
-   - porting experimentally onto an untagged ref:
-     `llamacpp_p100_patches_ignore_missing: true` skips whatever no longer
-     applies and says so after the run. Treat it as a measurement aid, not a
-     deployable tree.
-5. Pin `llamacpp_p100_patches_version` to a commit instead of a tag when you want
-   a byte-reproducible build: the upstream repo force-moves a tag when it
-   re-cuts it, and the `v0.6.0` tag was stale twice.
-
-## Which patch set
+## The patch sets we compared (retired)
 
 | repo | shape | why / why not |
 |---|---|---|
-| [sbendhiba/llama-cpp-pascal-patches](https://github.com/sbendhiba/llama-cpp-pascal-patches) | 41 patches at `v0.7.0`, **one tag per llama.cpp ref** | default here: the tags are the upgrade path, and `docs/patches.md` records what each rebase dropped and which hunks needed re-anchoring |
+| [sbendhiba/llama-cpp-pascal-patches](https://github.com/sbendhiba/llama-cpp-pascal-patches) | 41 patches at `v0.7.0`, **one tag per llama.cpp ref** | its tags were the upgrade path, and its `docs/patches.md` recorded what each rebase dropped and which hunks needed re-anchoring |
 | [shinbunbun/llama-cpp-p100-patches](https://github.com/shinbunbun/llama-cpp-p100-patches) | 45 patches, the original set | the measurements and the reasoning live here (and `docs/benchmarking.md`, worth reading on its own), but its set tracks one ref at a time with no per-ref tags |
 | [qr0n/p100-llama-cpp](https://github.com/qr0n/p100-llama-cpp) | a whole llama.cpp fork at `b10660`, 18 patches | strongest on multi-GPU `-sm tensor` (N-card AllReduce, cuBLAS-GEMM attention); a fork, so it does not compose with an upstream ref |
 | [ikawrakow/ik_llama.cpp](https://github.com/ikawrakow/ik_llama.cpp) | a separate llama.cpp derivative | documents Pascal/Volta support (`docs/pascal-volta.md`) and upstreamed the P100 fp16 flash-attention fix in its own tree; a backend migration, not a patch set |
 
-Only the patch set was ever P100-specific here; the CUDA 12/glibc work below is
+We build none of them now (see *Version*); the comparison is kept so the
+choice is not reopened without evidence. The CUDA 12/glibc work below is
 independent of which of these you pick.
 
 ## CUDA 12 on Debian trixie
@@ -128,12 +89,22 @@ independent of which of these you pick.
   already picks MMQ for MoE (faster without dp4a) and cuBLAS for dense models.
   Forcing it slows the dense ones down.
 - `GGML_AVX2`/FMA/BMI2/AVX512 off, `-march=ivybridge` — the CPU is the rig's.
-- `llamacpp_build_jobs: 2` — nvcc is memory hungry and the host has reset under
-  4 parallel LTO jobs. `host_vars/llm` keeps it explicit for the AI host.
+- `llamacpp_build_jobs: 2` — nvcc is memory hungry and the AI host has 4 cores.
 - **Host flags** `-march=ivybridge -mtune=ivybridge -ffp-contract=off`
   (`CMAKE_C_FLAGS`/`CMAKE_CXX_FLAGS`; empty meant the sampler compiled for SSE2).
   `-ffp-contract=off` keeps host arithmetic from contracting into FMA.
-- `GGML_CUDA_FA=ON`, `GGML_CUDA_GRAPHS=ON`.
+- `GGML_CUDA_FA=ON` and `GGML_CUDA_GRAPHS=ON`. `GGML_CUDA_FA_QUANTS` is set to
+  the same four pairs as the binary we run: the tree default adds an `f8_e4m3`
+  pair nothing here uses.
+- `GGML_LTO=OFF` and `GGML_F16C=OFF`, as in that binary. The flags mirror
+  `/opt/llama.cpp-kmic/build-opt/CMakeCache.txt` where it changes behaviour (FA
+  quants, `-ffp-contract=off`, F16C, NCCL); `GGML_NATIVE=OFF` with explicit
+  `-march=ivybridge` keeps the build independent of what the host cpu is. The
+  one deliberate difference left is the host compiler (clang here, gcc there),
+  which only touches CPU-side code: `-ngl 99` puts the matmuls on the GPUs.
+- `GGML_CUDA_NCCL=OFF` — it defaults to `ON` and, when the library is found,
+  forces peer access on a board with no P2P; two cards have no collective to
+  offload either.
 
 A crash during linking can leave a truncated `llama-server` that looks newer
 than its objects; the role deletes a zero-size binary so make rebuilds it
@@ -146,12 +117,13 @@ so it loads one `.gguf` on demand. `models.ini.j2` renders `llamacpp_global_args
 plus each model's `args` from `llm_models` in
 `ansible/inventories/host_vars/llm/models.yml`. See `llm-models.md`.
 
-## The P100 (sm_60) patch set
+## The sm_60 kernel work
 
 Why it matters on this card: GP100 is the only Pascal chip **without DP4A**
 (so llama.cpp emulates the int8 dot product and falls back to cuBLAS for dense
-matmuls) while it does have full-rate HFMA2. The patches attack exactly that
-asymmetry; only ~10 of the 41 are Pascal-gated, the rest are kernel fusions and
+matmuls) while it does have full-rate HFMA2. The sm_60 work attacks exactly that
+asymmetry; only ~10 of the patches in the set we started from are Pascal-gated,
+the rest are kernel fusions and
 scheduler work that help any card.
 
 The set used to be vendored here as a 19-patch subset of
@@ -160,8 +132,7 @@ trimmed by hand to a single upstream commit. That subset was stale: it was
 missing 10, 13, 15, 17, 18, 22, 24–28 and 31 of its own set, and the newer
 49–51 (N-card AllReduce, CUDA graphs on Pascal, the cuBLAS prefill algorithm) —
 i.e. more than half of the work, and the reason the tree could not move. It is
-gone; `apply-patches.sh` now consumes whatever the pinned tag contains, in
-filename order.
+gone, and so is `apply-patches.sh`: the fork carries the set we run.
 
 The measurements below were taken with that 19-patch subset at `b11696` and are
 kept as the record of what the sm_60-specific patches are worth on this card,
@@ -204,32 +175,37 @@ Both arms land ~6 % below the October table above for the same old binary
 (best-of-3 then, median and a warm cache now), so compare the A/B deltas here,
 not across tables.
 
-### The fp16 carve-out (still local, deliberately)
+### The fp16 carve-out (not applied, and not in the served binary)
 
-`files/carveout-sm60-fp16.py` extends the existing sm_61 carve-out to sm_60 in
-the first two `FAST_FP16` gates (`ggml/src/ggml-cuda/common.cuh`):
-`FAST_FP16_AVAILABLE` (device macro, used by the flash-attention kernels) and
-`fast_fp16_available()` (mmvf). Same root cause as
+The fork keeps upstream's gate: `common.cuh` still reads
+`__CUDA_ARCH__ != 610`, so `sm_60` does get `FAST_FP16_AVAILABLE` in the first
+two gates (the flash-attention kernels and `mmvf`). That is also what the binary
+this host serves has — the hand-built tree and the published commit are
+identical in that file.
+
+The role used to run `files/carveout-sm60-fp16.py` to extend the sm_61 carve-out
+to sm_60. It went away with the patch pipeline, deliberately: it only ever
+changed the tree the role built, which the Kmic drop-in overrode, so the served
+binary never had the carve-out and every number in RESULTS was measured without
+it. Same root cause as
 [llama.cpp#25593](https://github.com/ggml-org/llama.cpp/issues/25593): GP100 has
-fast fp16 hardware, so llama.cpp did quality-sensitive math in fp16, which is
-~0.0023 median KLD against an fp32 truth base.
+fast fp16 hardware, so llama.cpp does quality-sensitive math in fp16, ~0.0023
+median KLD against an fp32 truth base.
 
-Measured here on a 9B Q4_K (`-ngl 99 -fa on`, ub 512, same flags both arms):
-pp512 649.6 -> 648.4, pp2048 644.6 -> 640.3, tg128 44.74 -> 44.86. Free.
+Measured here when it was applied, 9B Q4_K (`-ngl 99 -fa on`, ub 512, same flags
+both arms): pp512 649.6 -> 648.4, pp2048 644.6 -> 640.3, tg128 44.74 -> 44.86.
 
-It stays a script rather than a patch because it is two string substitutions in
-an expression upstream reformats freely: the script matches the gate expression
-itself, is idempotent, and **warns instead of failing** when a gate is missing
-(`llamacpp_p100_carveout_strict: true` to make it fail), since a gate upstream
-moved is a precision regression, not a build failure.
+If it is ever wanted again it has to come back as a step — script or patch —
+that warns instead of failing when a gate moves, and it needs the PPL gate
+re-run: it changes what the model computes.
 
 **The third gate is deliberately NOT patched.**
 `fast_fp16_hardware_available()` selects the cuBLAS compute type, and on GP100
 fp32 GEMM costs ~40 % prefill: 9B pp2048 644.6 -> 386.8 t/s. Forcing MMQ to
 avoid cuBLAS instead collapses dense prefill (9B pp512 202 t/s). So the weight
 path on this card stays fp16 in exchange for prefill speed; fixing its precision
-needs an fp32-accumulate GEMM at fp16 rate, which Pascal does not have. Patch 51
-in the current set takes a different cut at the same problem (it makes cuBLAS
+needs an fp32-accumulate GEMM at fp16 rate, which Pascal does not have. A patch
+set we no longer use took a different cut at the same problem (it made cuBLAS
 pick a block-accumulating fp16 algorithm on Pascal: closer to fp32 **and** faster
 at 512–1024 rows), so re-measure before assuming this gate is still the right
 trade.

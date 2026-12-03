@@ -43,104 +43,30 @@
         regexp: "(__device_builtin__ (?:double|float)\\s+(?:sinpi|cospi)f?\\((?:double|float) x\\))(;)"
         replace: '\1 noexcept (true)\2'
 
-    - name: Clone llama.cpp
+    - name: Clone our llama.cpp fork
       ansible.builtin.git:
-        repo: https://github.com/ggml-org/llama.cpp
+        repo: "{{ llamacpp_repo }}"
         dest: "{{ llamacpp_src_dir }}"
         version: "{{ llamacpp_version }}"
         force: true
 
-    - name: Tools directory
-      ansible.builtin.file:
-        path: "{{ llamacpp_tools_dir }}"
-        state: directory
-        mode: "0755"
-
-    - name: Install the patch applier and the fp16 carve-out
-      ansible.builtin.copy:
-        src: "{{ item.src }}"
-        dest: "{{ llamacpp_tools_dir }}/{{ item.dest }}"
-        mode: "0755"
-      loop:
-        - { src: apply-patches.sh, dest: apply-patches.sh }
-        - { src: carveout-sm60-fp16.py, dest: carveout-sm60-fp16.py }
-      loop_control:
-        label: "{{ item.dest }}"
-
-    # The set is tagged per llama.cpp ref: failing here names the mismatch.
-    - name: List the patch set's refs
-      ansible.builtin.command:
-        argv: [git, ls-remote, "--tags", "--heads", "{{ llamacpp_p100_patches_repo }}"]
-      register: llamacpp_patches_refs
-      changed_when: false
-      check_mode: false
-      when:
-        - llamacpp_p100_patches
-        - not (llamacpp_p100_patches_version | regex_search('^[0-9a-f]{7,40}$'))
-
-    - name: Fail when the patch set has no ref for this llama.cpp version
-      ansible.builtin.assert:
-        that:
-          - ('refs/tags/' ~ llamacpp_p100_patches_version) in llamacpp_patches_refs.stdout
-            or ('refs/heads/' ~ llamacpp_p100_patches_version) in llamacpp_patches_refs.stdout
-        fail_msg: >-
-          {{ llamacpp_p100_patches_repo }} has no tag or branch
-          '{{ llamacpp_p100_patches_version }}' (derived from llamacpp_version).
-          The set is cut per llama.cpp ref: build a ref it has a tag for, or set
-          llamacpp_p100_patches: false to build stock. See "Bumping llama.cpp" in
-          docs/llamacpp-build.md.
-      when:
-        - llamacpp_p100_patches
-        - not (llamacpp_p100_patches_version | regex_search('^[0-9a-f]{7,40}$'))
-
-    # A legacy vendored patch dir is not a checkout and git would refuse it.
-    - name: Check whether the patch set directory is a checkout
+    # The tree sits at the pinned commit, so this is what the build will use.
+    # It also runs under --check when there is a checkout, so a dry run predicts
+    # the rebuild correctly; with no checkout there is nothing to read.
+    - name: Check whether the source tree is a checkout
       ansible.builtin.stat:
-        path: "{{ llamacpp_p100_patches_dir }}/.git"
-      register: llamacpp_patches_dotgit
-      when: llamacpp_p100_patches
+        path: "{{ llamacpp_src_dir }}/.git"
+      register: llamacpp_src_git
 
-    - name: Drop a legacy vendored patch directory
-      ansible.builtin.file:
-        path: "{{ llamacpp_p100_patches_dir }}"
-        state: absent
-      when:
-        - llamacpp_p100_patches
-        - not llamacpp_patches_dotgit.stat.exists
-
-    - name: Fetch the P100 patch set
-      ansible.builtin.git:
-        repo: "{{ llamacpp_p100_patches_repo }}"
-        dest: "{{ llamacpp_p100_patches_dir }}"
-        version: "{{ llamacpp_p100_patches_version }}"
-        force: true
-      when: llamacpp_p100_patches
-
-    - name: Read the patch set's commit
+    - name: Read the checked-out commit
       ansible.builtin.command:
         argv: [git, rev-parse, HEAD]
       args:
-        chdir: "{{ llamacpp_p100_patches_dir }}"
-      register: llamacpp_patches_head
+        chdir: "{{ llamacpp_src_dir }}"
+      register: llamacpp_head
       changed_when: false
-      # Read-only, and the build signature below is wrong without it: under
-      # --check the task would be skipped and every run would look like a rebuild.
       check_mode: false
-      when: llamacpp_p100_patches
-
-    - name: Collect the patch set signature
-      ansible.builtin.find:
-        paths: "{{ llamacpp_p100_patches_dir }}/patches"
-        patterns: "*.patch"
-        get_checksum: true
-      register: llamacpp_patch_files
-      when: llamacpp_p100_patches
-
-    - name: Stat the fp16 carve-out
-      ansible.builtin.stat:
-        path: "{{ llamacpp_tools_dir }}/carveout-sm60-fp16.py"
-        get_checksum: true
-      register: llamacpp_carveout_script
+      when: llamacpp_src_git.stat.exists
 
     - name: Check whether the binary exists
       ansible.builtin.stat:
@@ -160,16 +86,13 @@
       register: llamacpp_flags_recorded
       failed_when: false
 
-    # ref + patches + flags: re-applying would rebuild the whole CUDA tree.
+    # repo + commit + flags: re-applying would rebuild the whole CUDA tree.
     - name: Set the build signature
       ansible.builtin.set_fact:
         llamacpp_signature: |
-          llama.cpp {{ llamacpp_version }}
-          patches {{ llamacpp_p100_patches_version if llamacpp_p100_patches else 'none' }} @ {{ llamacpp_patches_head.stdout | default('') }}
+          {{ llamacpp_repo }} {{ llamacpp_version }} @ {{ llamacpp_head.stdout | default('none') }}
           {{ llamacpp_cmake_args | join('\n') }}
           {{ llamacpp_build_targets | join(' ') }}
-          {{ llamacpp_patch_files.files | default([]) | map(attribute='checksum') | join('\n') }}
-          {{ llamacpp_carveout_script.stat.checksum | default('none') }}
 
     - name: Decide whether to rebuild
       ansible.builtin.set_fact:
@@ -178,48 +101,14 @@
               or not llamacpp_bin.stat.exists
               or llamacpp_bin.stat.size | default(1) == 0 }}
 
+    # --check has no clone, so the tree these three tasks chdir into may not
+    # exist yet; skipping them keeps a dry run from failing on the chdir.
     - name: Reset the llama.cpp tree to the requested ref
       ansible.builtin.command: git reset --hard {{ llamacpp_version }}
       args:
         chdir: "{{ llamacpp_src_dir }}"
       changed_when: false
-      when: llamacpp_rebuild
-
-    - name: Apply the P100 patch set
-      ansible.builtin.command:
-        argv: "{{ [llamacpp_tools_dir ~ '/apply-patches.sh', llamacpp_p100_patches_dir ~ '/patches'] }}"
-      args:
-        chdir: "{{ llamacpp_src_dir }}"
-      environment:
-        LLAMACPP_PATCH_OPTIONAL: "{{ llamacpp_p100_patches_optional | join(' ') }}"
-        LLAMACPP_PATCH_IGNORE_MISSING: "{{ '1' if llamacpp_p100_patches_ignore_missing else '' }}"
-      register: llamacpp_patch_result
-      when: llamacpp_p100_patches and llamacpp_rebuild
-      changed_when: true
-
-    # A warning, not a failure: the tree still builds, but not as documented.
-    - name: Report a partially patched tree
-      ansible.builtin.debug:
-        msg:
-          - "llamacpp_p100_patches_ignore_missing is on: a patch that no longer applies was skipped"
-          - "{{ llamacpp_patch_result.stdout_lines | default([]) | join(' | ') }}"
-      when:
-        - llamacpp_p100_patches_ignore_missing
-        - llamacpp_rebuild
-        - "'skipped:' in (llamacpp_patch_result.stdout | default(''))"
-
-    - name: Build the carve-out argv
-      ansible.builtin.set_fact:
-        llamacpp_carveout_argv: >-
-          {{ [llamacpp_tools_dir ~ '/carveout-sm60-fp16.py']
-             + (['--strict'] if llamacpp_p100_carveout_strict else [])
-             + [llamacpp_src_dir] }}
-
-    - name: Carve sm_60 out of the fp16 fast path (attention + mmvf)
-      ansible.builtin.command:
-        argv: "{{ llamacpp_carveout_argv }}"
-      when: llamacpp_p100_patches and llamacpp_rebuild
-      changed_when: true
+      when: llamacpp_rebuild and not ansible_check_mode
 
     - name: Configure the build
       ansible.builtin.command:
@@ -227,7 +116,7 @@
         chdir: "{{ llamacpp_src_dir }}"
       environment:
         PATH: "{{ llamacpp_cuda_root }}/bin:{{ ansible_env.PATH }}"
-      when: llamacpp_rebuild
+      when: llamacpp_rebuild and not ansible_check_mode
       changed_when: true
 
     - name: Compile
@@ -238,7 +127,7 @@
         chdir: "{{ llamacpp_src_dir }}"
       environment:
         PATH: "{{ llamacpp_cuda_root }}/bin:{{ ansible_env.PATH }}"
-      when: llamacpp_rebuild
+      when: llamacpp_rebuild and not ansible_check_mode
       changed_when: true
       notify: restart llama-server
 
@@ -392,39 +281,82 @@
     mode: "0644"
   notify: restart llama-server
 
+# Nothing below may point the service at a path that is not there:
+# playbooks/llm-models.yml runs with llamacpp_skip_build, so this has to hold
+# without a build having just happened.
+- name: Check the binary the unit would run
+  ansible.builtin.stat:
+    path: "{{ llamacpp_binary }}"
+  register: llamacpp_served_bin
+
+# Before anything is deleted or restarted: the binary must run, and it must be
+# the build for the pinned commit. A stale binary left by an older build is what
+# this catches on a skip-build run.
+- name: Smoke-test the built binary
+  ansible.builtin.command:
+    argv: ["{{ llamacpp_binary }}", "--version"]
+  register: llamacpp_smoke
+  changed_when: false
+  failed_when: >-
+    llamacpp_smoke.rc != 0
+    or (llamacpp_version is match('^[0-9a-f]{7,40}$')
+        and llamacpp_version[:7] not in (llamacpp_smoke.stdout ~ llamacpp_smoke.stderr))
+  when: llamacpp_served_bin.stat.exists
+
 - name: Install the systemd unit
   ansible.builtin.template:
     src: llama-server.service.j2
     dest: /etc/systemd/system/{{ llamacpp_service }}.service
     mode: "0644"
+  when: llamacpp_served_bin.stat.exists
   notify: restart llama-server
 
-- name: Check whether the Kmic P100 fork build is installed
-  ansible.builtin.stat:
-    path: "{{ llamacpp_kmic_binary }}"
-  register: llamacpp_kmic_bin
+# The hand-built tree had two drop-ins: one overrode ExecStart, the other pinned
+# LD_LIBRARY_PATH to its build directory, which would make the new binary load
+# those libraries instead of its own. They are backed up first: systemd ignores a
+# directory that is not <unit>.service.d, so restoring the old service is two
+# copies.
+- name: Find the stale Kmic drop-ins
+  ansible.builtin.find:
+    paths: /etc/systemd/system/{{ llamacpp_service }}.service.d
+    # systemd only loads *.conf here, so this leaves the operator's .bak alone.
+    patterns: "*kmic*.conf"
+    file_type: file
+  register: llamacpp_stale_dropins
+  when: llamacpp_served_bin.stat.exists
 
-- name: Create the llama-server drop-in directory
+- name: Create the drop-in backup directory
   ansible.builtin.file:
-    path: /etc/systemd/system/{{ llamacpp_service }}.service.d
+    path: /etc/systemd/system/{{ llamacpp_service }}.service.d.kmic-backup
     state: directory
     mode: "0755"
-  when: llamacpp_kmic_bin.stat.exists
+  when: llamacpp_served_bin.stat.exists
 
-- name: Serve with the Kmic P100 fork build
-  ansible.builtin.template:
-    src: kmic-p100.conf.j2
-    dest: /etc/systemd/system/{{ llamacpp_service }}.service.d/10-kmic-p100.conf
+- name: Back up the stale Kmic drop-ins
+  ansible.builtin.copy:
+    src: "{{ item.path }}"
+    dest: /etc/systemd/system/{{ llamacpp_service }}.service.d.kmic-backup/{{ item.path | basename }}
+    remote_src: true
     mode: "0644"
-  when: llamacpp_kmic_bin.stat.exists
+  loop: "{{ llamacpp_stale_dropins.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: llamacpp_served_bin.stat.exists
+
+- name: Drop the stale Kmic drop-ins
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ llamacpp_stale_dropins.files | default([]) }}"
+  loop_control:
+    label: "{{ item.path | basename }}"
+  when: llamacpp_served_bin.stat.exists
   notify: restart llama-server
 
-- name: Drop the Kmic P100 drop-in when the fork is not installed
-  ansible.builtin.file:
-    path: /etc/systemd/system/{{ llamacpp_service }}.service.d/10-kmic-p100.conf
-    state: absent
-  when: not llamacpp_kmic_bin.stat.exists
-  notify: restart llama-server
+# Restart before checking the port: handlers run at the end of the play, so
+# without this the wait below would validate the process that is still running.
+- name: Restart the service before the check
+  ansible.builtin.meta: flush_handlers
 
 - name: Enable and start llama-server
   ansible.builtin.systemd:
@@ -432,8 +364,40 @@
     enabled: true
     state: started
     daemon_reload: true
+  when: llamacpp_served_bin.stat.exists
+
+# A run interrupted between deleting the drop-ins and the restart leaves the old
+# process serving, and the unit file cannot show that: read the process itself.
+- name: Read the service's main pid
+  ansible.builtin.command:
+    argv: [systemctl, show, "{{ llamacpp_service }}", "--property=MainPID", "--value"]
+  register: llamacpp_pid
+  changed_when: false
+  when: llamacpp_served_bin.stat.exists and not ansible_check_mode
+
+- name: Resolve the binary the service is running
+  ansible.builtin.command:
+    argv: [readlink, "-f", "/proc/{{ llamacpp_pid.stdout | trim }}/exe"]
+  register: llamacpp_running_exe
+  changed_when: false
+  failed_when: false
+  when:
+    - llamacpp_served_bin.stat.exists
+    - not ansible_check_mode
+    - (llamacpp_pid.stdout | trim) not in ['', '0']
+
+- name: Restart when the service still runs another binary
+  ansible.builtin.systemd:
+    name: "{{ llamacpp_service }}"
+    state: restarted
+    daemon_reload: true
+  when:
+    - llamacpp_served_bin.stat.exists
+    - not ansible_check_mode
+    - (llamacpp_running_exe.stdout | default('') | trim) != llamacpp_binary
 
 - name: Wait for llama-server to listen
   ansible.builtin.wait_for:
     port: "{{ llamacpp_port }}"
     timeout: 60
+  when: llamacpp_served_bin.stat.exists
