@@ -93,9 +93,9 @@ llm_models_catalogue:
       # The uncensored model's own projector, requantised to f16 for the P100.
       # It is not part of the model file, so a VL quant is blind without it.
       mmproj: "{{ llamacpp_models_dir }}/mmproj-Q8_0-ajgazin.gguf"
-      # Live: the encoder runs on CUDA1 on this host.
+      # Encoder on the other card than the preset above, with a lower floor:
+      # keep it there, raising it only pads small images.
       mmproj-device: CUDA1
-      # Live: a higher floor only pads small images.
       image-min-tokens: 128
       # Caps vision tokens per image: without it a large image needs a 472 MiB graph
       # (OOM).

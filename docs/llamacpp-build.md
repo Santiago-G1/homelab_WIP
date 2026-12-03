@@ -11,11 +11,11 @@ are the only version knobs, and they point at our fork:
 
 ```yaml
 llamacpp_repo: https://github.com/Santiago-G1/pascalcpp
-llamacpp_version: d306b04d98a34063d520bbc1093c62983187af06   # branch p100
+llamacpp_version: cec298edc652bd2e11178ed3e47a73fed2388ac4   # branch p100
 ```
 
-The fork carries the sm_60 kernels, the fp16 carve-out and the tunables, so
-there is **nothing to patch and nothing to rebase**: a bump is that one line.
+The fork carries the sm_60 kernels and the tunables, so there is **nothing to
+patch and nothing to rebase**: a bump is that one line.
 The role records the resolved commit in `/opt/llama.cpp/.ansible-build-flags`,
 so a build is reproducible and a moved commit triggers a rebuild instead of
 silently changing the tree.
@@ -24,19 +24,13 @@ silently changing the tree.
 
 `llama-server` runs the role's own build,
 `/opt/llama.cpp/build/bin/llama-server`, with the kernel tunables in
-`llamacpp_env` exported by the unit. There is no second binary: the two drop-ins
-that pointed at the hand-built `/opt/llama.cpp-kmic` tree (one overrode
-ExecStart, the other pinned `LD_LIBRARY_PATH` to that build directory) are
-deleted on any run where the new binary is there, so a stale copy on a host
-cannot shadow what Ansible builds (and a skip-build run leaves them alone).
-Before deleting anything the role runs the new binary with `--version`: if it
-cannot start, the run stops with the old service still up. The hand-made tuning drop-ins that are not about that tree (`40-trim`,
-`45-gemm-fold-sass`, `20-spec-sampler`, `99-nmax-acceptance`) are left alone:
-they set variables this code reads.
-
-Before this, the served binary was a Kmic-68 fork compiled by hand and the role
-only pointed at it. That lineage's A/B figures (35B prefill 269 -> 406 t/s, and
-the merge they came from) are in the commit that retired it.
+`llamacpp_env` exported by the unit. The two drop-ins that tied the unit to the
+`/opt/llama.cpp-kmic` tree (`ExecStart` and `LD_LIBRARY_PATH`) are backed up and
+then deleted, so a stale copy cannot shadow what Ansible builds. The tuning
+drop-ins that are not about that tree (`20-spec-sampler`, `40-trim`,
+`45-gemm-fold-sass`, `99-nmax-acceptance`) stay: they set variables this code
+reads. Before deleting anything the role runs the new binary with `--version`;
+if it cannot start, the run stops with the old service still up.
 
 ## Bumping the fork
 
@@ -88,7 +82,7 @@ independent of which of these you pick.
 - `llamacpp_cuda_force_mmq: "OFF"` — `sm_60` has no dp4a; the runtime heuristic
   already picks MMQ for MoE (faster without dp4a) and cuBLAS for dense models.
   Forcing it slows the dense ones down.
-- `GGML_AVX2`/FMA/BMI2/AVX512 off, `-march=ivybridge` — the CPU is the rig's.
+- `GGML_AVX2`/FMA/BMI2/AVX512 off, `-march=ivybridge` — the CPU is an i5-3570.
 - `llamacpp_build_jobs: 2` — nvcc is memory hungry and the AI host has 4 cores.
 - **Host flags** `-march=ivybridge -mtune=ivybridge -ffp-contract=off`
   (`CMAKE_C_FLAGS`/`CMAKE_CXX_FLAGS`; empty meant the sampler compiled for SSE2).
@@ -171,7 +165,7 @@ patches) kept at `/opt/p100bench/bin-masterp` and run with its own libraries.
 Decode is parity because both arms already carried the decode patches (01, 02,
 12): the 22 extra patches buy dense prefill, not decode. The point of the change
 is that the tree moves again without a hand rebase — this is what moving costs.
-Both arms land ~6 % below the October table above for the same old binary
+Both arms land ~6 % below the earlier table for the same old binary
 (best-of-3 then, median and a warm cache now), so compare the A/B deltas here,
 not across tables.
 
@@ -186,7 +180,7 @@ identical in that file.
 The role used to run `files/carveout-sm60-fp16.py` to extend the sm_61 carve-out
 to sm_60. It went away with the patch pipeline, deliberately: it only ever
 changed the tree the role built, which the Kmic drop-in overrode, so the served
-binary never had the carve-out and every number in RESULTS was measured without
+binary never had the carve-out and every number in these documents was measured without
 it. Same root cause as
 [llama.cpp#25593](https://github.com/ggml-org/llama.cpp/issues/25593): GP100 has
 fast fp16 hardware, so llama.cpp does quality-sensitive math in fp16, ~0.0023

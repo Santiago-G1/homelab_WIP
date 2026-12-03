@@ -50,9 +50,8 @@
         version: "{{ llamacpp_version }}"
         force: true
 
-    # The tree sits at the pinned commit, so this is what the build will use.
-    # It also runs under --check when there is a checkout, so a dry run predicts
-    # the rebuild correctly; with no checkout there is nothing to read.
+    # Guarded because --check may run before a clone exists, and the signature
+    # below needs this commit.
     - name: Check whether the source tree is a checkout
       ansible.builtin.stat:
         path: "{{ llamacpp_src_dir }}/.git"
@@ -101,8 +100,7 @@
               or not llamacpp_bin.stat.exists
               or llamacpp_bin.stat.size | default(1) == 0 }}
 
-    # --check has no clone, so the tree these three tasks chdir into may not
-    # exist yet; skipping them keeps a dry run from failing on the chdir.
+    # --check does not clone, so there may be no tree to chdir into.
     - name: Reset the llama.cpp tree to the requested ref
       ansible.builtin.command: git reset --hard {{ llamacpp_version }}
       args:
@@ -281,17 +279,15 @@
     mode: "0644"
   notify: restart llama-server
 
-# Nothing below may point the service at a path that is not there:
-# playbooks/llm-models.yml runs with llamacpp_skip_build, so this has to hold
-# without a build having just happened.
+# llm-models.yml runs with llamacpp_skip_build: nothing below may point the
+# service at a path that is not there.
 - name: Check the binary the unit would run
   ansible.builtin.stat:
     path: "{{ llamacpp_binary }}"
   register: llamacpp_served_bin
 
-# Before anything is deleted or restarted: the binary must run, and it must be
-# the build for the pinned commit. A stale binary left by an older build is what
-# this catches on a skip-build run.
+# Before anything is deleted or restarted: the binary must run and be the build
+# for the pinned commit (a skip-build run is where a stale one survives).
 - name: Smoke-test the built binary
   ansible.builtin.command:
     argv: ["{{ llamacpp_binary }}", "--version"]
@@ -311,11 +307,8 @@
   when: llamacpp_served_bin.stat.exists
   notify: restart llama-server
 
-# The hand-built tree had two drop-ins: one overrode ExecStart, the other pinned
-# LD_LIBRARY_PATH to its build directory, which would make the new binary load
-# those libraries instead of its own. They are backed up first: systemd ignores a
-# directory that is not <unit>.service.d, so restoring the old service is two
-# copies.
+# A stale LD_LIBRARY_PATH drop-in would make the new binary load the old libs.
+# Backed up first: systemd ignores a directory that is not <unit>.service.d.
 - name: Find the stale Kmic drop-ins
   ansible.builtin.find:
     paths: /etc/systemd/system/{{ llamacpp_service }}.service.d

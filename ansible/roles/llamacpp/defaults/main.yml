@@ -1,7 +1,6 @@
 ---
-# Built from our fork (branch `p100`) at a pinned commit: the Pascal kernels are
-# in the tree, so nothing is patched on top. It carries no sm_60 fp16 carve-out,
-# same as the binary this host serves (docs/llamacpp-build.md).
+# Fork at a pinned commit: the sm_60 kernels are in the tree, nothing to patch.
+# No fp16 carve-out; see docs/llamacpp-build.md.
 llamacpp_repo: https://github.com/Santiago-G1/pascalcpp
 llamacpp_version: cec298edc652bd2e11178ed3e47a73fed2388ac4
 llamacpp_port: 8080
@@ -42,8 +41,7 @@ llamacpp_cmake_args:
   - -DCMAKE_EXE_LINKER_FLAGS=-fopenmp
   - -DCMAKE_SHARED_LINKER_FLAGS=-fopenmp
   - -DGGML_NATIVE=OFF
-  # Off, as in the binary we run: LTO only slows the link and grows the CUDA
-  # library, whose address space the 262k context needs.
+  # LTO grows libggml-cuda.so, and the 262k context needs that address space.
   - -DGGML_LTO=OFF
   - -DGGML_AVX=ON
   - -DGGML_AVX2=OFF
@@ -60,8 +58,7 @@ llamacpp_cmake_args:
   - "-DCMAKE_CUDA_COMPILER={{ llamacpp_cuda_root }}/bin/nvcc"
   - "-DGGML_CUDA_FORCE_MMQ={{ llamacpp_cuda_force_mmq }}"
   - -DGGML_CUDA_FA=ON
-  # The four pairs the running binary was built with; the tree default adds an
-  # f8_e4m3 pair nothing here uses.
+  # The pairs this host's KV types need; the tree default adds an f8_e4m3 pair.
   - "-DGGML_CUDA_FA_QUANTS=q4_0-q4_0;q8_0-q8_0;f16-f16;bf16-bf16"
   - "-DCMAKE_CUDA_FLAGS=-O3 -Xptxas -O3"
   - -DGGML_CUDA_GRAPHS=ON
@@ -75,8 +72,6 @@ llamacpp_cmake_args:
 llamacpp_binary: "{{ llamacpp_src_dir }}/build/bin/llama-server"
 llamacpp_service: llama-server
 
-# Read by the sm_60 kernels and the speculative decoder at startup
-# (docs/llm-models.md).
 llamacpp_env:
   # No-op here: cross-device copies already stage through host RAM.
   GGML_CUDA_P2P: "1"
@@ -87,8 +82,7 @@ llamacpp_env:
   # speculative-sampling rule: same output distribution, more drafts accepted.
   LLAMA_SPEC_SAMPLE_TEMP: "1.0"
   LLAMA_SPEC_DRAFT_TOPK: "20"
-  # Checkpoints split at the last user message, not only at the end of the
-  # prompt. Carried here so the switch does not change checkpoint behaviour.
+  # Checkpoints split at the last user message, not only at the end of the prompt.
   LLAMA_CKPT_USER_SPLIT: "1"
   # 2 skips the fold the f16-KV default takes: faster prefill, decode unchanged.
   GGML_CUDA_FA_FOLD: "2"
