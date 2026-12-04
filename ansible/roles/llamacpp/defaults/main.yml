@@ -2,7 +2,7 @@
 # Fork at a pinned commit: the sm_60 kernels are in the tree, nothing to patch.
 # No fp16 carve-out; see docs/llamacpp-build.md.
 llamacpp_repo: https://github.com/Santiago-G1/pascalcpp
-llamacpp_version: cec298edc652bd2e11178ed3e47a73fed2388ac4
+llamacpp_version: 7416fb3340732292c163fde54ad9eb3fa9bdbca2
 llamacpp_port: 8080
 llamacpp_src_dir: /opt/llama.cpp
 llamacpp_models_dir: /mnt/data/models
