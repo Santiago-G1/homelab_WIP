@@ -1,0 +1,25 @@
+# Managed by Ansible (roles/llamacpp).
+[Unit]
+Description=llama.cpp embeddings server (CPU)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User={{ llamacpp_user }}
+Group={{ llamacpp_user }}
+SupplementaryGroups=video
+{% for k, v in llamacpp_embeddings_env.items() -%}
+Environment={{ k }}={{ v }}
+{% endfor -%}
+ExecStart={{ llamacpp_binary }} \
+  -m {{ llamacpp_embeddings_model }} \
+  --host 0.0.0.0 --port {{ llamacpp_embeddings_port }} \
+  --embeddings --pooling {{ llamacpp_embeddings_pooling }} \
+  -c {{ llamacpp_embeddings_ctx }} -b {{ llamacpp_embeddings_batch }} \
+  -ub {{ llamacpp_embeddings_ubatch }} -t {{ llamacpp_embeddings_threads }} \
+  -ngl 0
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

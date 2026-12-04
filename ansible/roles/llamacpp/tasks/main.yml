@@ -395,6 +395,40 @@
     - not ansible_check_mode
     - (llamacpp_running_exe.stdout | default('') | trim) != llamacpp_binary
 
+- name: Install the embeddings unit
+  ansible.builtin.template:
+    src: llama-embeddings.service.j2
+    dest: /etc/systemd/system/{{ llamacpp_embeddings_service }}.service
+    mode: "0644"
+  when: llamacpp_embeddings and llamacpp_served_bin.stat.exists
+  notify: restart llama-embeddings
+
+- name: Check the embeddings model is there
+  ansible.builtin.stat:
+    path: "{{ llamacpp_embeddings_model }}"
+  register: llamacpp_embeddings_model_stat
+  when: llamacpp_embeddings
+
+- name: Fail when the embeddings model is missing
+  ansible.builtin.assert:
+    that: llamacpp_embeddings_model_stat.stat.exists
+    fail_msg: "no {{ llamacpp_embeddings_model }}: copy the GGUF there first"
+  when: llamacpp_embeddings and not ansible_check_mode
+
+- name: Enable and start the embeddings server
+  ansible.builtin.systemd:
+    name: "{{ llamacpp_embeddings_service }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  when: llamacpp_embeddings and llamacpp_served_bin.stat.exists
+
+- name: Wait for the embeddings server to listen
+  ansible.builtin.wait_for:
+    port: "{{ llamacpp_embeddings_port }}"
+    timeout: 120
+  when: llamacpp_embeddings and llamacpp_served_bin.stat.exists
+
 - name: Wait for llama-server to listen
   ansible.builtin.wait_for:
     port: "{{ llamacpp_port }}"
