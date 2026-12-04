@@ -24,13 +24,16 @@ silently changing the tree.
 
 `llama-server` runs the role's own build,
 `/opt/llama.cpp/build/bin/llama-server`, with the kernel tunables in
-`llamacpp_env` exported by the unit. The two drop-ins that tied the unit to the
-`/opt/llama.cpp-kmic` tree (`ExecStart` and `LD_LIBRARY_PATH`) are backed up and
-then deleted, so a stale copy cannot shadow what Ansible builds. The tuning
-drop-ins that are not about that tree (`20-spec-sampler`, `40-trim`,
-`45-gemm-fold-sass`, `99-nmax-acceptance`) stay: they set variables this code
-reads. Before deleting anything the role runs the new binary with `--version`;
-if it cannot start, the run stops with the old service still up.
+`llamacpp_env` exported by the unit (17 `Environment=` lines). The two drop-ins
+that tied the unit to the `/opt/llama.cpp-kmic` tree (`ExecStart` and
+`LD_LIBRARY_PATH`) are backed up and then deleted, so a stale copy cannot shadow
+what Ansible builds. The four tuning drop-ins that were not about that tree
+(`20-spec-sampler`, `40-trim`, `45-gemm-fold-sass`, `99-nmax-acceptance`) were
+folded into `llamacpp_env` and retired on 2026-12-03: their values are the unit's
+and the files are left as `*.conf.bak-*`, which systemd ignores. Systemd applies
+drop-ins after the unit, so a live copy would silently win over a later change
+here. Before deleting anything the role runs the new binary with `--version`; if
+it cannot start, the run stops with the old service still up.
 
 ## Bumping the fork
 
